@@ -44,7 +44,6 @@ async def call_naver_ocr(image_bytes: bytes, fmt: str = "jpg") -> str:
         "version": "V2",
         "requestId": str(uuid.uuid4()),
         "timestamp": int(time.time() * 1000),
-        "lang": "ko",
         "images": [
             {
                 "format": fmt,
@@ -124,11 +123,15 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         photo = update.message.photo[-1]  # 가장 고해상도
         file = await photo.get_file()
         image_bytes = await file.download_as_bytearray()
-        text = await call_naver_ocr(bytes(image_bytes), fmt="jpeg")
+        text = await call_naver_ocr(bytes(image_bytes), fmt="jpg")
         if text:
             await update.message.reply_text(f"📋 인식 결과:\n\n{text}")
         else:
             await update.message.reply_text("⚠️ 텍스트를 인식하지 못했습니다. 더 선명한 이미지를 시도해 보세요.")
+    except httpx.HTTPStatusError as e:
+        body = e.response.text[:500]
+        logger.error("Photo OCR HTTP error %s: %s", e.response.status_code, body)
+        await update.message.reply_text(f"❌ OCR API 오류 ({e.response.status_code}):\n{body}")
     except Exception as e:
         logger.exception("Photo OCR error")
         await update.message.reply_text(f"❌ 오류가 발생했습니다: {e}")
@@ -154,6 +157,10 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await update.message.reply_text(f"📋 인식 결과:\n\n{text}")
         else:
             await update.message.reply_text("⚠️ 텍스트를 인식하지 못했습니다. 더 선명한 이미지를 시도해 보세요.")
+    except httpx.HTTPStatusError as e:
+        body = e.response.text[:500]
+        logger.error("Document OCR HTTP error %s: %s", e.response.status_code, body)
+        await update.message.reply_text(f"❌ OCR API 오류 ({e.response.status_code}):\n{body}")
     except Exception as e:
         logger.exception("Document OCR error")
         await update.message.reply_text(f"❌ 오류가 발생했습니다: {e}")
