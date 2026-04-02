@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 # ── 환경변수 ──────────────────────────────────────────────────────────────────
 TELEGRAM_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 NAVER_OCR_URL = os.environ["NAVER_OCR_URL"]
-NAVER_OCR_SECRET = os.environ["NAVER_OCR_SECRET"]
+NAVER_OCR_SECRET = os.environ["NAVER_OCR_SECRET"].strip()  # 혹시 모를 공백/줄바꿈 제거
 
 
 # ── Naver Clova OCR 호출 ─────────────────────────────────────────────────────
@@ -53,17 +53,29 @@ async def call_naver_ocr(image_bytes: bytes, fmt: str = "jpg") -> str:
         ],
     }
 
+    # content= 방식으로 직접 전송 → httpx가 charset 등 추가 안 함
+    body = json.dumps(payload).encode("utf-8")
+
     headers = {
         "X-OCR-SECRET": NAVER_OCR_SECRET,
         "Content-Type": "application/json",
     }
 
+    logger.info("OCR 요청: fmt=%s, 이미지크기=%d bytes", fmt, len(image_bytes))
+
     async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.post(NAVER_OCR_URL, headers=headers, json=payload)
-        if resp.status_code != 200:
-            logger.error("OCR API 오류 %s: %s", resp.status_code, resp.text)
-            resp.raise_for_status()
-        result = resp.json()
+        resp = await client.post(NAVER_OCR_URL, headers=headers, content=body)
+
+    logger.info("OCR 응답: status=%d", resp.status_code)
+
+    if resp.status_code != 200:
+        logger.error("OCR API 오류 응답: %s", resp.text[:1000])
+        # 실제 Naver 오류 메시지를 예외에 포함
+        raise RuntimeError(
+            f"OCR API {resp.status_code}:\n{resp.text[:400]}"
+        )
+
+    result = resp.json()
 
     lines: list[str] = []
     for image_result in result.get("images", []):
@@ -128,13 +140,9 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             await update.message.reply_text(f"📋 인식 결과:\n\n{text}")
         else:
             await update.message.reply_text("⚠️ 텍스트를 인식하지 못했습니다. 더 선명한 이미지를 시도해 보세요.")
-    except httpx.HTTPStatusError as e:
-        body = e.response.text[:500]
-        logger.error("Photo OCR HTTP error %s: %s", e.response.status_code, body)
-        await update.message.reply_text(f"❌ OCR API 오류 ({e.response.status_code}):\n{body}")
     except Exception as e:
         logger.exception("Photo OCR error")
-        await update.message.reply_text(f"❌ 오류가 발생했습니다: {e}")
+        await update.message.reply_text(f"❌ {e}")
 
 
 async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -142,7 +150,6 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     doc = update.message.document
     mime = doc.mime_type or ""
 
-    # 이미지 파일인지 확인
     if not mime.startswith("image/"):
         await update.message.reply_text("⚠️ 이미지 파일만 처리할 수 있습니다.")
         return
@@ -157,13 +164,9 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await update.message.reply_text(f"📋 인식 결과:\n\n{text}")
         else:
             await update.message.reply_text("⚠️ 텍스트를 인식하지 못했습니다. 더 선명한 이미지를 시도해 보세요.")
-    except httpx.HTTPStatusError as e:
-        body = e.response.text[:500]
-        logger.error("Document OCR HTTP error %s: %s", e.response.status_code, body)
-        await update.message.reply_text(f"❌ OCR API 오류 ({e.response.status_code}):\n{body}")
     except Exception as e:
         logger.exception("Document OCR error")
-        await update.message.reply_text(f"❌ 오류가 발생했습니다: {e}")
+        await update.message.reply_text(f"❌ {e}")
 
 
 # ── 메인 ──────────────────────────────────────────────────────────────────────
@@ -173,9 +176,7 @@ def main() -> None:
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
-    app.add_handler(
-        MessageHandler(filters.Document.IMAGE, handle_document)
-    )
+    app.add_handler(MessageHandler(filters.Document.IMAGE, handle_document))
 
     logger.info("OCR 봇 시작!")
     app.run_polling(drop_pending_updates=True)
