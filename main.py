@@ -33,7 +33,7 @@ NAVER_OCR_SECRET = os.environ["NAVER_OCR_SECRET"]
 
 
 # ── Naver Clova OCR 호출 ─────────────────────────────────────────────────────
-async def call_naver_ocr(image_bytes: bytes, fmt: str = "jpeg") -> str:
+async def call_naver_ocr(image_bytes: bytes, fmt: str = "jpg") -> str:
     """
     이미지 바이트를 받아 Naver Clova OCR API를 호출하고
     인식된 텍스트를 줄 단위로 이어 붙여 반환합니다.
@@ -44,6 +44,7 @@ async def call_naver_ocr(image_bytes: bytes, fmt: str = "jpeg") -> str:
         "version": "V2",
         "requestId": str(uuid.uuid4()),
         "timestamp": int(time.time() * 1000),
+        "lang": "ko",
         "images": [
             {
                 "format": fmt,
@@ -60,7 +61,9 @@ async def call_naver_ocr(image_bytes: bytes, fmt: str = "jpeg") -> str:
 
     async with httpx.AsyncClient(timeout=30) as client:
         resp = await client.post(NAVER_OCR_URL, headers=headers, json=payload)
-        resp.raise_for_status()
+        if resp.status_code != 200:
+            logger.error("OCR API 오류 %s: %s", resp.status_code, resp.text)
+            resp.raise_for_status()
         result = resp.json()
 
     lines: list[str] = []
@@ -78,20 +81,20 @@ async def call_naver_ocr(image_bytes: bytes, fmt: str = "jpeg") -> str:
 
 # ── 이미지 포맷 감지 ──────────────────────────────────────────────────────────
 def guess_format(file_name: str | None) -> str:
-    """파일명으로 포맷을 추측합니다. 기본값 jpeg."""
+    """파일명으로 포맷을 추측합니다. 기본값 jpg."""
     if not file_name:
-        return "jpeg"
+        return "jpg"
     ext = file_name.rsplit(".", 1)[-1].lower()
     mapping = {
-        "jpg": "jpeg",
-        "jpeg": "jpeg",
+        "jpg": "jpg",
+        "jpeg": "jpg",
         "png": "png",
         "gif": "gif",
         "bmp": "bmp",
         "tiff": "tiff",
         "tif": "tiff",
     }
-    return mapping.get(ext, "jpeg")
+    return mapping.get(ext, "jpg")
 
 
 # ── 핸들러 ────────────────────────────────────────────────────────────────────
